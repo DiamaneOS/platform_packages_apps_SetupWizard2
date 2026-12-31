@@ -12,22 +12,38 @@ NS = '{http://schemas.android.com/apk/res/android}'
 JAVA = {
     'android/os/Bundle.java': 'package android.os; public class Bundle {}',
     'android/os/UserManager.java': 'package android.os; public class UserManager { public boolean primary=true; public boolean isSystemUser(){return primary;} }',
-    'android/view/View.java': 'package android.view; public class View { private static int next=1; public static int generateViewId(){return next++;} }',
+    'android/view/View.java': 'package android.view; public class View { public static final int VISIBLE=0,GONE=8; private static int next=1; public static int generateViewId(){return next++;} }',
     'android/content/ActivityNotFoundException.java': 'package android.content; public class ActivityNotFoundException extends RuntimeException {}',
     'android/content/ComponentName.java': 'package android.content; public class ComponentName { public final String pkg,cls; public ComponentName(String p,String c){pkg=p;cls=c;} }',
     'android/content/Intent.java': '''package android.content; public class Intent {
-        public Class<?> target; public ComponentName component; public final java.util.Map<String,Object> extras=new java.util.HashMap<>();
-        public Intent(String action){} public Intent(Context c,Class<?> cls){target=cls;}
+        public Class<?> target; public ComponentName component; public String action,pkg; public final java.util.Map<String,Object> extras=new java.util.HashMap<>();
+        public Intent(String action){this.action=action;} public Intent setPackage(String p){pkg=p;return this;} public Intent(Context c,Class<?> cls){target=cls;}
         public Intent setComponent(ComponentName c){component=c;return this;}
         public Intent putExtra(String k,boolean v){extras.put(k,v);return this;}
         public Intent putExtra(String k,String v){extras.put(k,v);return this;} }''',
     'android/content/Context.java': '''package android.content; public class Context {
         public final android.os.UserManager users=new android.os.UserManager();
+        public ContentResolver getContentResolver(){return new ContentResolver();}
         public <T> T getSystemService(Class<T> cls){
             if(cls==android.os.UserManager.class)return cls.cast(users);
             if(cls==android.app.StatusBarManager.class)return cls.cast(new android.app.StatusBarManager());
             throw new AssertionError("Unexpected service");} }''',
+    'android/content/ContentResolver.java': 'package android.content; public class ContentResolver {}',
+    'android/provider/Settings.java': '''package android.provider; public class Settings { public static class Global {
+        public static final String REMOTE_KEY_PROVISIONING_SERVER="attest_remote_provisioner_server";
+        public static final java.util.Map<String,String> stored=new java.util.HashMap<>();
+        public static String getString(android.content.ContentResolver r,String k){return stored.get(k);}
+        public static boolean putInt(android.content.ContentResolver r,String k,int v){throw new SecurityException("Only Settings may write "+k);} } }''',
+    'android/ext/settings/RemoteKeyProvisioningSettings.java': '''package android.ext.settings; public class RemoteKeyProvisioningSettings {
+        public static final int OFF=2; public static final IntSetting SERVER_SETTING=new IntSetting(); public static boolean offered=true;
+        public static boolean needsNames(android.content.Context c){return offered;} }''',
+    'android/ext/settings/IntSetting.java': '''package android.ext.settings; public class IntSetting {
+        public int get(android.content.Context c){
+            String v=android.provider.Settings.Global.stored.get("attest_remote_provisioner_server");
+            return v==null?RemoteKeyProvisioningSettings.OFF:Integer.parseInt(v);} }''',
+    'com/android/internal/R.java': 'package com.android.internal; public class R { public static class string { public static final int data_saver_enable_button=99; } }',
     'android/app/Activity.java': '''package android.app; public class Activity extends android.content.Context {
+        public static final int RESULT_CANCELED=0,RESULT_OK=-1;
         public android.content.Intent launched; public int launchCount; public boolean finished;
         public void startActivity(android.content.Intent i){launched=i;launchCount++;}
         public void startActivity(android.content.Intent i,android.os.Bundle b){startActivity(i);}
@@ -69,7 +85,8 @@ class RecyclerItemAdapter(val group: ItemGroup) {
 }
 '''
 LAYOUT = '''package com.google.android.setupdesign
-class GlifRecyclerLayout { var adapter: com.google.android.setupdesign.items.RecyclerItemAdapter?=null }
+open class GlifLayout { var description=0;fun setDescriptionText(id: Int){description=id} }
+class GlifRecyclerLayout: GlifLayout() { var adapter: com.google.android.setupdesign.items.RecyclerItemAdapter?=null }
 '''
 BASE_ACTIVITY = '''package app.grapheneos.setupwizard.view.activity
 import android.content.Intent
@@ -81,10 +98,14 @@ class FixtureButton {
     private var click: ((View)->Unit)?=null
     fun setOnClickListener(value: (View)->Unit){click=value}
     fun performClick(){click!!(View())}
+    var text=0
+    var visibility=View.VISIBLE
+    fun setText(activity: android.app.Activity,id: Int){text=id}
 }
 abstract class SetupWizardActivity(val layoutResID: Int?=null,val icon: Int?=null,val header: Int?=null,val description: Int?=null): android.app.Activity() {
     val layout=GlifRecyclerLayout()
     val primaryButton=FixtureButton()
+    val secondaryButton=FixtureButton()
     var resultIntent: Intent?=null
     var resultLaunches=0
     var missingSettings=false
@@ -96,6 +117,7 @@ abstract class SetupWizardActivity(val layoutResID: Int?=null,val icon: Int?=nul
     fun startActivityForResult(intent: Intent){if(missingSettings)throw android.content.ActivityNotFoundException();resultIntent=intent;resultLaunches++}
     protected open fun onActivityResult(code: Int,data: Intent?){}
     fun cancelledReturn(){onActivityResult(0,null)}
+    fun confirmedReturn(){onActivityResult(android.app.Activity.RESULT_OK,null)}
     fun create(){bindViews();setupActions()}
 }
 '''
@@ -117,8 +139,11 @@ fun main(args: Array<String>) {
         try { SetupWizard.next(android.app.Activity(),DownloadServersActivity::class.java);error("Unexpected secondary step") }
         catch(e: IllegalArgumentException){}
         check(DownloadPolicyClient.reads==0 && DownloadPolicyClient.writes==0)
+        try { SetupWizard.next(android.app.Activity(),KeyProvisioningActivity::class.java);error("Unexpected secondary step") }
+        catch(e: IllegalArgumentException){}
         return
     }
+    if(args[0].startsWith("keys_")) { keys(args[0]);return }
     val activity=DownloadServersActivity();activity.create()
     val adapter=activity.layout.adapter!!
     val row=adapter.group.children.single()
@@ -177,6 +202,60 @@ fun main(args: Array<String>) {
     }
     check(DownloadPolicyClient.writes==0)
 }
+
+fun keys(name: String) {
+    val stored=android.provider.Settings.Global.stored
+    val setting="attest_remote_provisioner_server"
+    android.ext.settings.RemoteKeyProvisioningSettings.offered=name!="keys_not_offered"
+    val security=SecurityActivity();SetupWizard.next(security)
+    if(name=="keys_not_offered") { check(security.launched.target==UpdaterSecurityPreviewActivity::class.java);return }
+    check(security.launched.target==KeyProvisioningActivity::class.java)
+    val step=KeyProvisioningActivity();step.create()
+    check(step.launchCount==0 && step.resultLaunches==0 && stored.isEmpty())
+    when(name) {
+        "keys_turn_on" -> {
+            step.onResume()
+            check(step.primaryButton.text==com.android.internal.R.string.data_saver_enable_button)
+            check(step.layout.description==0 && step.secondaryButton.visibility==android.view.View.VISIBLE)
+            repeat(2){step.primaryButton.performClick()}
+            check(step.resultLaunches==1 && step.launchCount==0)
+            check(step.resultIntent!!.pkg=="com.android.settings")
+            check(step.resultIntent!!.action=="de.diamaneos.settings.TURN_ON_KEY_PROVISIONING")
+            step.cancelledReturn();check(step.launchCount==0)
+            step.primaryButton.performClick();check(step.resultLaunches==2)
+            step.confirmedReturn();check(step.launched.target==UpdaterSecurityPreviewActivity::class.java)
+            check(stored.isEmpty())
+        }
+        "keys_back_when_on" -> {
+            stored[setting]="0";step.onResume()
+            check(step.layout.description==R.string.key_provisioning_is_on)
+            check(step.primaryButton.text==R.string.next && step.secondaryButton.visibility==android.view.View.GONE)
+            step.primaryButton.performClick()
+            check(step.resultLaunches==0 && step.launched.target==UpdaterSecurityPreviewActivity::class.java)
+            check(stored==mapOf(setting to "0"))
+        }
+        "keys_skip" -> {
+            repeat(2){step.secondaryButton.performClick()}
+            check(step.resultLaunches==1 && step.launchCount==0)
+            check(step.resultIntent!!.pkg=="com.android.settings")
+            check(step.resultIntent!!.action=="de.diamaneos.settings.KEEP_KEY_PROVISIONING_OFF")
+            // Settings says that it is on by now.
+            stored[setting]="0";step.cancelledReturn();step.onResume();check(step.launchCount==0)
+            check(step.layout.description==R.string.key_provisioning_is_on)
+            check(step.secondaryButton.visibility==android.view.View.GONE)
+            step.secondaryButton.performClick();step.confirmedReturn()
+            check(step.launched.target==UpdaterSecurityPreviewActivity::class.java)
+        }
+        "keys_without_settings_page" -> {
+            step.missingSettings=true
+            for(button in listOf(step.primaryButton,step.secondaryButton)) {
+                button.performClick();check(step.launched.target==UpdaterSecurityPreviewActivity::class.java)
+            }
+            check(step.launchCount==2)
+        }
+        else -> error("Unknown fixture")
+    }
+}
 '''
 
 
@@ -189,10 +268,12 @@ class DownloadServerTests(unittest.TestCase):
         cls.kotlin = Path(os.environ.get('DOWNLOAD_POLICY_KOTLIN_HOME', '/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc'))
         if not (cls.jdk / 'bin/javac').is_file() or not (cls.kotlin / 'lib/kotlin-compiler.jar').is_file():
             raise RuntimeError('Host JDK and Kotlin compiler required; no Android build is used')
-        strings = ET.parse(ROOT / 'res/values/download_servers.xml').getroot()
+        strings = [item for name in ('download_servers', 'key_provisioning')
+                   for item in ET.parse(ROOT / f'res/values/{name}.xml').getroot()]
         string_ids = {item.get('name'): index for index, item in enumerate(strings, 10)}
+        string_ids['next'] = 9
         fields = ','.join(f'{name}={index}' for name, index in string_ids.items())
-        resources = 'package app.grapheneos.setupwizard; public class R { public static class string { public static final int ' + fields + '; } public static class drawable { public static final int baseline_download_glif=1; } public static class layout { public static final int activity_location=1; } public static class id { public static final int glif_layout=1; } }'
+        resources = 'package app.grapheneos.setupwizard; public class R { public static class string { public static final int ' + fields + '; } public static class drawable { public static final int baseline_download_glif=1,baseline_verified_glif=2; } public static class layout { public static final int activity_location=1,activity_migration=2; } public static class id { public static final int glif_layout=1; } }'
         files = dict(JAVA)
         files['app/grapheneos/setupwizard/R.java'] = resources
         for name, content in files.items():
@@ -212,7 +293,8 @@ class DownloadServerTests(unittest.TestCase):
         sources = list(cls.output.glob('*.kt')) + [ROOT / p for p in (
             'java/app/grapheneos/setupwizard/Constants.kt',
             'java/app/grapheneos/setupwizard/action/SetupWizard.kt',
-            'java/de/diamaneos/setup/DownloadServersActivity.kt')]
+            'java/de/diamaneos/setup/DownloadServersActivity.kt',
+            'java/de/diamaneos/setup/KeyProvisioningActivity.kt')]
         result = subprocess.run([str(cls.jdk / 'bin/java'), '-cp', str(cls.kotlin / 'lib/*'),
                                  'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler', '-kotlin-home', str(cls.kotlin),
                                  '-jvm-target', '17', '-classpath', str(cls.output), '-d', str(cls.output)]
@@ -233,7 +315,12 @@ class DownloadServerTests(unittest.TestCase):
     def test_canceled_return_refresh_and_next_preserve_policy(self): self.scenario('return_next')
     def test_unavailable_does_not_launch_or_reset_and_next_advances(self): self.scenario('unavailable')
     def test_missing_or_untrusted_settings_stays_on_wizard_page(self): self.scenario('launch_refusal')
-    def test_secondary_sequence_excludes_entry(self): self.scenario('secondary')
+    def test_secondary_sequence_excludes_both_steps(self): self.scenario('secondary')
+    def test_key_provisioning_turned_on_in_settings_once_and_cancel_stays(self): self.scenario('keys_turn_on')
+    def test_key_provisioning_shows_that_it_is_on(self): self.scenario('keys_back_when_on')
+    def test_key_provisioning_skip_lets_settings_store_off(self): self.scenario('keys_skip')
+    def test_key_provisioning_without_settings_page_goes_on(self): self.scenario('keys_without_settings_page')
+    def test_key_provisioning_only_where_it_is_off_by_default(self): self.scenario('keys_not_offered')
 
     def test_no_permission_change_and_nonexported_activity(self):
         old = subprocess.run(['git', 'show', BASE + ':AndroidManifest.xml'], cwd=ROOT, check=True, capture_output=True, text=True).stdout
@@ -241,9 +328,10 @@ class DownloadServerTests(unittest.TestCase):
         current = ET.parse(ROOT / 'AndroidManifest.xml').getroot()
         self.assertEqual([dict(p.attrib) for p in previous.findall('uses-permission')], [dict(p.attrib) for p in current.findall('uses-permission')])
         self.assertEqual(current.get('package'), 'app.grapheneos.setupwizard')
-        activity = next(p for p in current.findall('application/activity') if p.get(NS + 'name') == 'de.diamaneos.setup.DownloadServersActivity')
-        self.assertEqual(activity.get(NS + 'exported'), 'false')
-        self.assertFalse(list(activity))
+        for name in ('DownloadServersActivity', 'KeyProvisioningActivity'):
+            activity = next(p for p in current.findall('application/activity') if p.get(NS + 'name') == 'de.diamaneos.setup.' + name)
+            self.assertEqual(activity.get(NS + 'exported'), 'false')
+            self.assertFalse(list(activity))
         self.assertIn('"DiamaneOSDownloadPolicyClient"', (ROOT / 'Android.bp').read_text())
 
     def test_native_row_copy_and_no_network_or_policy_write_code(self):

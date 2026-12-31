@@ -12,6 +12,7 @@ import com.google.android.setupdesign.R
 import com.google.android.setupdesign.util.ThemeHelper
 import app.grapheneos.setupwizard.appContext
 import de.diamaneos.setup.DownloadServersActivity
+import de.diamaneos.setup.KeyProvisioningActivity
 import app.grapheneos.setupwizard.view.activity.DateTimeActivity
 import app.grapheneos.setupwizard.view.activity.FinishActivity
 import app.grapheneos.setupwizard.view.activity.GesturesActivity
@@ -28,13 +29,14 @@ object SetupWizard {
     // it is assumed that activities are unrelated from each other
     // which means current activity has no info to pass to next activity
     // which means the launching of next activity will be a pure function
-    private val primaryUserActivities = listOf<Class<out Activity>>(
+    private val primaryUserActivities = listOfNotNull<Class<out Activity>>(
         WelcomeActivity::class.java,
         DownloadServersActivity::class.java,
         WifiActivity::class.java,
         DateTimeActivity::class.java,
         LocationActivity::class.java,
         SecurityActivity::class.java,
+        KeyProvisioningActivity::class.java.takeIf { KeyProvisioningActivity.isOffered(appContext) },
         UpdaterSecurityPreviewActivity::class.java,
         MigrationActivity::class.java,
         GesturesActivity::class.java,

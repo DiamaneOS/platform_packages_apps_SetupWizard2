@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="key_provisioning_title">Attestation key provisioning</string>
+    <string name="key_provisioning_description">Turn this on if apps such as Auditor should be able to check that this phone is genuine and locked. Google\'s basic Play Integrity check and protected video with Widevine L1 need it too. The phone then requests keys for it from Google in the USA, through the DiamaneOS proxy. The request carries keys unique to this phone, but no account, location or phone number.\n\nYou can change this later in Settings, under Network &amp; internet.</string>
+    <string name="key_provisioning_is_on">This is on. You can change it later in Settings, under Network &amp; internet.</string>
+</resources>
